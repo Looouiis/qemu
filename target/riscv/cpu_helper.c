@@ -26,6 +26,7 @@
 #include "exec/cputlb.h"
 #include "exec/page-protection.h"
 #include "exec/target_page.h"
+#include "stdlib.h"
 #include "system/memory.h"
 #include "instmap.h"
 #include "tcg/tcg-op.h"
@@ -1191,6 +1192,14 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
                                 bool first_stage, bool two_stage,
                                 bool is_debug, bool is_probe)
 {
+    bool need_dbg = false;
+    if(env->satp != 0 || (((env->hstatus & (1 << 8)) != 0) && (env->satp != 0 || env->vsatp != 0))) {
+        need_dbg = true;
+    }
+    need_dbg &= (env->priv != PRV_M);
+    if (need_dbg) {
+        printf("start change address for 0x%lx, at first stage %d, need second stage %d\n", addr, first_stage, two_stage);
+    }
     /*
      * NOTE: the env->pc value visible here will not be
      * correct, but the value visible to the exception handler
@@ -1209,6 +1218,7 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
 
     if (do_svukte_check(env, first_stage, mode, virt) &&
         !check_svukte_addr(env, addr)) {
+        if(need_dbg) {printf("test_point21\n"); exit(1);}
         return TRANSLATE_FAIL;
     }
 
@@ -1222,10 +1232,13 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
     if (!env->virt_enabled && two_stage) {
         use_background = true;
     }
+    if(need_dbg)
+        printf("virt_enabled: %d(guess is PVT) use_backgraound: %d\n", env->virt_enabled, use_background);
 
     if (mode == PRV_M || !riscv_cpu_cfg(env)->mmu) {
         *physical = addr;
         *ret_prot = PAGE_READ | PAGE_WRITE | PAGE_EXEC;
+        if(need_dbg) {printf("success_out3\n");}
         return TRANSLATE_SUCCESS;
     }
 
@@ -1259,10 +1272,14 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
             vm = get_field(env->hgatp, SATP32_MODE);
         } else {
             base = (hwaddr)get_field(env->hgatp, SATP64_PPN) << PGSHIFT;
+            if(need_dbg) printf("sir, this way\n");
             vm = get_field(env->hgatp, SATP64_MODE);
         }
         widened = 2;
     }
+    if(need_dbg)
+        printf("base: 0x%lx\n", base);
+    // if(need_dbg) exit(0);
 
     switch (vm) {
     case VM_1_10_SV32:
@@ -1276,6 +1293,7 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
     case VM_1_10_MBARE:
         *physical = addr;
         *ret_prot = PAGE_READ | PAGE_WRITE | PAGE_EXEC;
+        if(need_dbg) {printf("success_out1, with address %lx\n", *physical);}
         return TRANSLATE_SUCCESS;
     default:
       g_assert_not_reached();
@@ -1297,10 +1315,12 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
         masked_msbs = (addr >> (va_bits - 1)) & mask;
 
         if (masked_msbs != 0 && masked_msbs != mask) {
+        if(need_dbg) {printf("test_point22\n"); exit(1);}
             return TRANSLATE_FAIL;
         }
     } else {
         if (vm != VM_1_10_SV32 && addr >> va_bits != 0) {
+        if(need_dbg) {printf("test_point23\n"); exit(1);}
             return TRANSLATE_FAIL;
         }
     }
@@ -1338,6 +1358,7 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
             int vbase_prot;
             hwaddr vbase;
 
+        // if(need_dbg) {printf("what the hell\n"); exit(1);}
             /* Do the second stage translation on the base PTE address. */
             int vbase_ret = get_physical_address(env, &vbase, &vbase_prot,
                                                  base, NULL, MMU_DATA_LOAD,
@@ -1348,6 +1369,7 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
                 if (fault_pte_addr) {
                     *fault_pte_addr = (base + idx * ptesize) >> 2;
                 }
+        if(need_dbg) {printf("test_point1\n"); exit(1);}
                 return TRANSLATE_G_STAGE_FAIL;
             }
 
@@ -1355,12 +1377,14 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
         } else {
             pte_addr = base + idx * ptesize;
         }
+        // if(need_dbg) {printf("what the hell\n"); exit(1);}
 
         int pmp_prot;
         int pmp_ret = get_physical_address_pmp(env, &pmp_prot, pte_addr,
                                                sxlen_bytes,
                                                MMU_DATA_LOAD, PRV_S);
         if (pmp_ret != TRANSLATE_SUCCESS) {
+        if(need_dbg) {printf("test_point2\n"); exit(1);}
             return TRANSLATE_PMP_FAIL;
         }
 
@@ -1371,6 +1395,7 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
         }
 
         if (res != MEMTX_OK) {
+        if(need_dbg) {printf("test_point24\n"); exit(1);}
             return TRANSLATE_FAIL;
         }
 
@@ -1381,6 +1406,7 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
                 qemu_log_mask(LOG_GUEST_ERROR, "%s: reserved bits set in PTE: "
                               "addr: 0x%" HWADDR_PRIx " pte: 0x" TARGET_FMT_lx "\n",
                               __func__, pte_addr, pte);
+        if(need_dbg) {printf("test_point3\n"); exit(1);}
                 return TRANSLATE_FAIL;
             }
 
@@ -1390,6 +1416,7 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
                               "and Svpbmt extension is disabled: "
                               "addr: 0x%" HWADDR_PRIx " pte: 0x" TARGET_FMT_lx "\n",
                               __func__, pte_addr, pte);
+        if(need_dbg) {printf("test_point4\n"); exit(1);}
                 return TRANSLATE_FAIL;
             }
 
@@ -1399,6 +1426,7 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
                               "and Svnapot extension is disabled: "
                               "addr: 0x%" HWADDR_PRIx " pte: 0x" TARGET_FMT_lx "\n",
                               __func__, pte_addr, pte);
+        if(need_dbg) {printf("test_point5\n"); exit(1);}
                 return TRANSLATE_FAIL;
             }
 
@@ -1407,6 +1435,7 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
 
         if (!(pte & PTE_V)) {
             /* Invalid PTE */
+        if(need_dbg) {printf("test_point6\n"); exit(1);}
             return TRANSLATE_FAIL;
         }
 
@@ -1419,6 +1448,7 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
             qemu_log_mask(LOG_GUEST_ERROR, "%s: D, A, or U bits set in non-leaf PTE: "
                           "addr: 0x%" HWADDR_PRIx " pte: 0x" TARGET_FMT_lx "\n",
                           __func__, pte_addr, pte);
+        if(need_dbg) {printf("test_point7\n"); exit(1);}
             return TRANSLATE_FAIL;
         }
         /* Inner PTE, continue walking */
@@ -1426,6 +1456,7 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
     }
 
     /* No leaf pte at any translation level. */
+        if(need_dbg) {printf("test_point8\n"); exit(1);}
     return TRANSLATE_FAIL;
 
  leaf:
@@ -1434,6 +1465,7 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
         qemu_log_mask(LOG_GUEST_ERROR, "%s: PPN bits in PTE is misaligned: "
                       "addr: 0x%" HWADDR_PRIx " pte: 0x" TARGET_FMT_lx "\n",
                       __func__, pte_addr, pte);
+        if(need_dbg) {printf("test_point9\n"); exit(1);}
         return TRANSLATE_FAIL;
     }
     if (!pbmte && (pte & PTE_PBMT)) {
@@ -1442,6 +1474,7 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
                       "and Svpbmt extension is disabled: "
                       "addr: 0x%" HWADDR_PRIx " pte: 0x" TARGET_FMT_lx "\n",
                       __func__, pte_addr, pte);
+        if(need_dbg) {printf("test_point10\n"); exit(1);}
         return TRANSLATE_FAIL;
     }
 
@@ -1449,6 +1482,7 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
     /* Check for reserved combinations of RWX flags. */
     switch (rwx) {
     case PTE_W | PTE_X:
+        if(need_dbg) {printf("test_point11\n"); exit(1);}
         return TRANSLATE_FAIL;
     case PTE_W:
         /* if bcfi enabled, PTE_W is not reserved and shadow stack page */
@@ -1461,6 +1495,7 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
             rwx = is_sstack_idx ? (PTE_R | PTE_W) : (is_probe ? 0 :  PTE_R);
             break;
         }
+        if(need_dbg) {printf("test_point12\n"); exit(1);}
         return TRANSLATE_FAIL;
     case PTE_R:
         /*
@@ -1469,6 +1504,7 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
          * promoted as store fault.
          */
         if (is_sstack_idx) {
+        if(need_dbg) {printf("test_point13\n"); exit(1);}
             return TRANSLATE_FAIL;
         }
         break;
@@ -1514,6 +1550,7 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
     if (pte & PTE_U) {
         if (mode != PRV_U) {
             if (!mmuidx_sum(mmu_idx)) {
+        if(need_dbg) {printf("test_point14\n"); exit(1);}
                 return TRANSLATE_FAIL;
             }
             /* SUM allows only read+write, not execute. */
@@ -1521,6 +1558,7 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
         }
     } else if (mode != PRV_S) {
         /* Supervisor PTE flags when not S mode */
+        if(need_dbg) {printf("test_point15\n"); exit(1);}
         return TRANSLATE_FAIL;
     }
 
@@ -1529,6 +1567,7 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
          * Access check failed, access check failures for shadow stack are
          * access faults.
          */
+        if(need_dbg) {printf("test_point16\n"); exit(1);}
         return sstack_page ? TRANSLATE_PMP_FAIL : TRANSLATE_FAIL;
     }
 
@@ -1542,12 +1581,14 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
         updated_pte |= PTE_A | (access_type == MMU_DATA_STORE ? PTE_D : 0);
     } else if (!(pte & PTE_A) ||
                (access_type == MMU_DATA_STORE && !(pte & PTE_D))) {
+        if(need_dbg) {printf("test_point17\n"); exit(1);}
         return TRANSLATE_FAIL;
     }
 
     /* Page table updates need to be atomic with MTTCG enabled */
     if (updated_pte != pte && !is_debug) {
         if (!adue) {
+        if(need_dbg) {printf("test_point18\n"); exit(1);}
             return TRANSLATE_FAIL;
         }
 
@@ -1582,6 +1623,7 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
              * Misconfigured PTE in ROM (AD bits are not preset) or
              * PTE is in IO space and can't be updated atomically.
              */
+        if(need_dbg) {printf("test_point19\n"); exit(1);}
             return TRANSLATE_FAIL;
         }
     }
@@ -1592,6 +1634,7 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
     if (riscv_cpu_cfg(env)->ext_svnapot && (pte & PTE_N)) {
         napot_bits = ctzl(ppn) + 1;
         if ((i != (levels - 1)) || (napot_bits != 4)) {
+        if(need_dbg) {printf("test_point20\n"); exit(1);}
             return TRANSLATE_FAIL;
         }
     }
@@ -1600,6 +1643,9 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
     *physical = (((ppn & ~napot_mask) | (vpn & napot_mask) |
                   (vpn & (((target_ulong)1 << ptshift) - 1))
                  ) << PGSHIFT) | (addr & ~TARGET_PAGE_MASK);
+    if(need_dbg)
+        printf("result 0x%lx", *physical);
+    if(need_dbg) exit(0);
 
     /*
      * Remove write permission unless this is a store, or the page is
@@ -1611,6 +1657,7 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
     }
     *ret_prot = prot;
 
+        if(need_dbg) {printf("success_out2\n");}
     return TRANSLATE_SUCCESS;
 }
 
